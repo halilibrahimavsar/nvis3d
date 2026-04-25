@@ -3,6 +3,10 @@ let initialized = false;
 
 async function initGit() {
   if (initialized) return;
+  if (typeof window !== "undefined") {
+    initialized = true;
+    return;
+  }
   try {
     if (typeof process !== "undefined" && process.versions && process.versions.node) {
       const cp = await import(/* @vite-ignore */ "node:child_process");
@@ -11,6 +15,7 @@ async function initGit() {
   } catch (e) {}
   initialized = true;
 }
+
 
 export interface GitFileMetrics {
   churn: number;

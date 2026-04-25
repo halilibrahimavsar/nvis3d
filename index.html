@@ -37,7 +37,7 @@
       #hud { position: fixed; top: 12px; left: 12px; padding: 16px; max-width: 380px; line-height: 1.5; z-index: 10; }
       #hud b { color: #89d5ff; font-size: 16px; letter-spacing: 0.05em; text-transform: uppercase; display: block; margin-bottom: 8px; }
       #hud .btns { display: flex; gap: 6px; margin-bottom: 10px; }
-      #hud button { 
+      #hud button, #hud label { 
         background: rgba(255,255,255,0.05); 
         color: var(--text); 
         border: 1px solid var(--border); 
@@ -51,7 +51,7 @@
         gap: 6px;
         transition: all 0.2s;
       }
-      #hud button:hover { background: rgba(255,255,255,0.1); border-color: var(--accent); transform: translateY(-1px); }
+      #hud button:hover, #hud label:hover { background: rgba(255,255,255,0.1); border-color: var(--accent); transform: translateY(-1px); }
       #hud button.toggled { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 15px var(--accent-glow); }
       
       #hud .hint { color: var(--text-dim); font-size: 11px; margin-top: 10px; line-height: 1.6; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.05); }
@@ -137,7 +137,9 @@
     <div id="hud" class="panel">
       <b>nvis3d</b>
       <div>
-        <button id="pick-btn">📁 Proje seç</button>
+        <label id="pick-btn" class="glass-btn primary" for="dir-picker">📁 Proje seç</label>
+        <input type="file" id="dir-picker" webkitdirectory style="display:none" />
+
         <button id="fly-btn" title="WASD uçuş modu">✈ Uçuş</button>
         <button id="tour-btn" title="Sinematik Tur">🎥 Tur</button>
       </div>

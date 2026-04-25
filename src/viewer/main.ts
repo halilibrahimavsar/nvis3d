@@ -26,8 +26,10 @@ const worldOffset = new THREE.Vector2(0, 0);
 
 const app = document.getElementById("app")!;
 const info = document.getElementById("info")!;
-const pickBtn = document.getElementById("pick-btn") as HTMLButtonElement;
+const pickBtn = document.getElementById("pick-btn") as HTMLLabelElement;
+const dirPicker = document.getElementById("dir-picker") as HTMLInputElement;
 const flyBtn = document.getElementById("fly-btn") as HTMLButtonElement;
+
 const statusEl = document.getElementById("status")!;
 const searchEl = document.getElementById("search") as HTMLInputElement;
 const codeModal = document.getElementById("code-modal")!;
@@ -189,24 +191,6 @@ async function loadFromFile() {
   return false;
 }
 
-async function loadFromPicker() {
-  try {
-    pickBtn.disabled = true;
-    setStatus("klasör seçiliyor…");
-    const picked = await pickAndScan();
-    if (!picked) { pickBtn.disabled = false; return; }
-    setStatus(`${picked.files.length} .dart dosyası, analiz ediliyor…`);
-    await new Promise(r => setTimeout(r, 10));
-    graph = await buildGraph(picked.root, picked.files);
-    clearScene();
-    build();
-    setStatus(`✓ ${Object.keys(graph.nodes).length} düğüm · ${graph.edges.length} kenar`);
-  } catch (e: any) {
-    setStatus(`hata: ${e?.message ?? e}`);
-  } finally {
-    pickBtn.disabled = false;
-  }
-}
 
 function setStatus(s: string) { statusEl.textContent = s; }
 
@@ -1040,7 +1024,49 @@ flyBtn.addEventListener("click", () => {
   fly.enabled = !fly.enabled;
   flyBtn.classList.toggle("toggled", fly.enabled);
 });
-pickBtn.addEventListener("click", loadFromPicker);
+window.addEventListener("click", (e) => {
+  console.log("[viewer] Global click at:", e.clientX, e.clientY, "Target:", e.target);
+}, true); // Use capture phase to see it first
+
+// Not: pickBtn (label) tıklaması dirPicker'ı 'for' özniteliği ile otomatik tetikler.
+
+
+
+dirPicker.addEventListener("change", async () => {
+  const inputFiles = Array.from(dirPicker.files || []);
+  if (inputFiles.length === 0) return;
+
+  try {
+    pickBtn.style.pointerEvents = "none";
+    pickBtn.style.opacity = "0.5";
+    setStatus(`${inputFiles.length} dosya bulundu, analiz ediliyor…`);
+    
+    const firstPath = (inputFiles[0] as any).webkitRelativePath || "";
+    const rootName = firstPath.split("/")[0] || "seçilen-klasör";
+    
+    const files = inputFiles
+      .filter(f => f.name.endsWith(".dart"))
+      .map(f => ({
+        relPath: (f as any).webkitRelativePath.replace(/^[^/]+\//, ""),
+        lang: "dart",
+        readText: () => f.text()
+      }));
+
+    console.log("[picker] Files to analyze:", files.length);
+    graph = await buildGraph(rootName, files);
+    clearScene();
+    build();
+    setStatus(`✓ ${Object.keys(graph.nodes).length} düğüm · ${graph.edges.length} kenar`);
+  } catch (e: any) {
+    setStatus(`hata: ${e?.message ?? e}`);
+  } finally {
+    pickBtn.style.pointerEvents = "auto";
+    pickBtn.style.opacity = "1";
+    dirPicker.value = ""; // Reset for next selection
+  }
+});
+
+
 window.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (codeModal.classList.contains("visible")) codeModal.classList.remove("visible");
