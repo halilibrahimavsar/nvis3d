@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <title>nvis3d — Yazılım Şehri</title>
+    <style>
+      :root {
+        --bg: #070a0f;
+        --panel: rgba(14, 19, 27, 0.85);
+        --accent: #1e88e5;
+        --accent-glow: rgba(30, 136, 229, 0.4);
+        --text: #e6e6e6;
+        --text-dim: #8490a0;
+        --border: rgba(30, 40, 51, 0.6);
+        --glass: blur(12px) saturate(160%);
+      }
+      html, body { 
+        margin: 0; 
+        height: 100%; 
+        background: var(--bg); 
+        color: var(--text); 
+        font: 13px "Outfit", system-ui, sans-serif; 
+        overflow: hidden; 
+        -webkit-font-smoothing: antialiased;
+      }
+      #app { position: fixed; inset: 0; }
+      
+      .panel { 
+        background: var(--panel); 
+        border: 1px solid var(--border); 
+        border-radius: 12px; 
+        backdrop-filter: var(--glass); 
+        box-shadow: 0 8px 32px rgba(0,0,0,0.5); 
+        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+
+      #hud { position: fixed; top: 12px; left: 12px; padding: 16px; max-width: 380px; line-height: 1.5; z-index: 10; }
+      #hud b { color: #89d5ff; font-size: 16px; letter-spacing: 0.05em; text-transform: uppercase; display: block; margin-bottom: 8px; }
+      #hud .btns { display: flex; gap: 6px; margin-bottom: 10px; }
+      #hud button { 
+        background: rgba(255,255,255,0.05); 
+        color: var(--text); 
+        border: 1px solid var(--border); 
+        padding: 8px 14px; 
+        border-radius: 6px; 
+        cursor: pointer; 
+        font: inherit; 
+        font-weight: 500;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        transition: all 0.2s;
+      }
+      #hud button:hover { background: rgba(255,255,255,0.1); border-color: var(--accent); transform: translateY(-1px); }
+      #hud button.toggled { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 15px var(--accent-glow); }
+      
+      #hud .hint { color: var(--text-dim); font-size: 11px; margin-top: 10px; line-height: 1.6; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.05); }
+      #hud kbd { background: #1c232e; padding: 2px 6px; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 10px; border: 1px solid #2a313d; color: #fff; }
+      
+      #search { width: 100%; box-sizing: border-box; padding: 10px 12px; background: rgba(0,0,0,0.2); border: 1px solid var(--border); color: #fff; border-radius: 6px; font: inherit; transition: border-color 0.2s; }
+      #search:focus { outline: none; border-color: var(--accent); background: rgba(0,0,0,0.3); }
+      #status { color: var(--accent); font-size: 11px; margin-top: 8px; min-height: 14px; font-weight: 500; }
+
+      #info { position: fixed; bottom: 12px; left: 12px; padding: 16px; max-width: 420px; display: none; z-index: 10; }
+      #info.visible { display: block; animation: slideUp 0.3s ease-out; }
+      @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+      
+      #info h3 { margin: 0 0 10px; font-size: 16px; color: #ffcf6b; font-weight: 600; }
+      #info .k { color: #89d5ff; }
+      #info .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 10px; margin-right: 6px; background: rgba(255,255,255,0.1); font-weight: 600; text-transform: uppercase; }
+      #info .tag.hotspot { background: #ea580c; color: #fff; }
+      #info .tag.god-class { background: #dc2626; color: #fff; }
+      #info .actions { margin-top: 12px; display: flex; gap: 8px; }
+      #info button { background: #ffcf6b; color: #1a1a1a; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font: inherit; font-weight: 600; }
+      #info button:hover { background: #ffd98a; transform: translateY(-1px); }
+      #info button.ghost { background: rgba(255,255,255,0.05); color: #89d5ff; border: 1px solid rgba(137, 213, 255, 0.2); }
+      #info button.ghost:hover { background: rgba(137, 213, 255, 0.1); border-color: #89d5ff; }
+
+      #legend { position: fixed; bottom: 12px; right: 12px; padding: 16px; width: 260px; max-height: 85vh; overflow-y: auto; z-index: 10; }
+      #legend h4 { margin: 0 0 10px; font-size: 11px; color: #89d5ff; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.8; }
+      #legend h4:not(:first-child) { margin-top: 20px; padding-top: 15px; border-top: 1px solid rgba(255,255,255,0.05); }
+      #legend .row { display: flex; align-items: center; gap: 10px; font-size: 12px; margin: 6px 0; color: #c8d1dc; }
+      #legend .sw { width: 16px; height: 16px; border-radius: 4px; flex-shrink: 0; box-shadow: 0 0 8px rgba(0,0,0,0.3); }
+      #legend .gradient { height: 14px; border-radius: 4px; margin: 8px 0 4px; border: 1px solid rgba(0,0,0,0.2); }
+      #legend .scale { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-dim); font-weight: 500; }
+      #legend .mode-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+      #legend .mode-btns button { background: rgba(0,0,0,0.2); border: 1px solid var(--border); color: #c8d1dc; padding: 6px 10px; border-radius: 6px; cursor: pointer; font: inherit; font-size: 11px; transition: all 0.2s; }
+      #legend .mode-btns button:hover { background: rgba(255,255,255,0.05); border-color: var(--accent); }
+      #legend .mode-btns button.active { background: var(--accent); color: #fff; border-color: var(--accent); box-shadow: 0 0 10px var(--accent-glow); }
+      #legend .pkgs { max-height: 180px; overflow-y: auto; padding-right: 6px; margin-top: 8px; }
+      #legend .pkgs::-webkit-scrollbar { width: 4px; } #legend .pkgs::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+      #legend .mini { color: var(--text-dim); font-size: 10px; margin-top: 4px; font-style: italic; opacity: 0.8; }
+
+      .bldg-label { pointer-events: none; transform: translate(-50%, -100%); transition: opacity 0.3s, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1); filter: drop-shadow(0 4px 12px rgba(0,0,0,0.5)); }
+      .bldg-label .name { background: var(--panel); color: #fff; padding: 4px 10px; border-radius: 6px; font-family: "JetBrains Mono", monospace; font-size: 12px; white-space: nowrap; border: 1px solid var(--border); backdrop-filter: var(--glass); }
+      .bldg-label.method .name { font-size: 11px; padding: 3px 8px; color: #89d5ff; }
+      .bldg-label .stats { display: none; background: var(--panel); color: #c8d1dc; padding: 10px 12px; border-radius: 8px; font-family: "JetBrains Mono", monospace; font-size: 11px; margin-top: 6px; border: 1px solid var(--border); min-width: 150px; backdrop-filter: var(--glass); }
+      .bldg-label .stats .r { display: flex; justify-content: space-between; gap: 12px; line-height: 1.6; }
+      .bldg-label .stats .r b { color: #89d5ff; font-weight: 500; }
+      .bldg-label.detailed .stats { display: block; animation: fadeIn 0.2s ease-out; }
+      @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+      .bldg-label .tags { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
+      .bldg-label .tags span { padding: 1px 6px; border-radius: 3px; font-size: 9px; font-weight: 700; text-transform: uppercase; }
+      .bldg-label .tags .hotspot { background: #ea580c; color: #fff; }
+      .bldg-label .tags .god-class { background: #dc2626; color: #fff; }
+
+      #breadcrumb { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); padding: 10px 20px; max-width: 75vw; display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; z-index: 10; border-radius: 30px; }
+      #breadcrumb.empty { display: none; }
+      #breadcrumb .crumb { color: #89d5ff; cursor: pointer; padding: 4px 10px; border-radius: 15px; transition: all 0.2s; font-weight: 500; }
+      #breadcrumb .crumb:hover { background: rgba(137, 213, 255, 0.15); }
+      #breadcrumb .crumb.current { color: #ffcf6b; cursor: default; }
+      #breadcrumb .sep { color: rgba(255,255,255,0.2); font-size: 10px; }
+      #breadcrumb .focus-badge { background: #22c55e; color: #fff; padding: 3px 10px; border-radius: 20px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+      #breadcrumb .exit { background: rgba(255,255,255,0.05); border: 1px solid var(--border); color: #fff; padding: 4px 12px; border-radius: 15px; cursor: pointer; font: inherit; font-size: 11px; margin-left: 10px; transition: all 0.2s; }
+      #breadcrumb .exit:hover { background: #dc2626; border-color: #dc2626; }
+
+      .pkg-label { pointer-events: none; transform: translate(-50%, -50%); color: #fff; font-size: 16px; font-weight: 800; letter-spacing: 0.15em; text-transform: uppercase; text-shadow: 0 4px 15px rgba(0,0,0,0.8); white-space: nowrap; transition: opacity 0.5s; opacity: 0.9; }
+      .pkg-label.sub { font-size: 12px; opacity: 0.6; letter-spacing: 0.1em; font-weight: 600; }
+
+      #code-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: none; align-items: center; justify-content: center; z-index: 100; backdrop-filter: blur(8px); }
+      #code-modal.visible { display: flex; animation: zoomIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); }
+      @keyframes zoomIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+      #code-modal .box { background: #0e131b; border: 1px solid var(--border); border-radius: 16px; width: min(1000px, 95vw); height: min(800px, 90vh); display: flex; flex-direction: column; box-shadow: 0 30px 90px rgba(0,0,0,0.8); overflow: hidden; }
+      #code-modal header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 15px; background: rgba(255,255,255,0.02); }
+      #code-modal header h3 { margin: 0; font-size: 18px; color: #ffcf6b; flex: 1; font-weight: 600; }
+      #code-modal .close { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.05); border-radius: 50%; border: none; color: #fff; font-size: 24px; cursor: pointer; transition: all 0.2s; }
+      #code-modal .close:hover { background: #dc2626; transform: rotate(90deg); }
+      #code-modal pre { flex: 1; margin: 0; overflow: auto; padding: 20px 0; font-family: "JetBrains Mono", monospace; font-size: 13px; line-height: 1.6; background: #090c12; }
+      #code-modal .line { display: flex; padding: 0 20px; }
+      #code-modal .line.hl { background: rgba(255, 207, 107, 0.1); border-left: 3px solid #ffcf6b; padding-left: 17px; }
+      #code-modal .ln { color: #4a5362; user-select: none; display: inline-block; width: 50px; text-align: right; padding-right: 20px; flex-shrink: 0; font-size: 11px; }
+      #code-modal .ct { white-space: pre; color: #e6e6e6; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hud" class="panel">
+      <b>nvis3d</b>
+      <div>
+        <button id="pick-btn">📁 Proje seç</button>
+        <button id="fly-btn" title="WASD uçuş modu">✈ Uçuş</button>
+        <button id="tour-btn" title="Sinematik Tur">🎥 Tur</button>
+      </div>
+      <input id="search" type="text" placeholder="🔍 sınıf veya metod ara…" />
+      <div id="status"></div>
+      <div class="hint">
+        <kbd>Sürükle</kbd> döndür · <kbd>Sağ tık</kbd> kaydır · <kbd>Tekerlek</kbd> zoom<br/>
+        <kbd>Tık</kbd> bilgi · <kbd>Çift tık</kbd> odakla · <kbd>WASD</kbd> <kbd>Space</kbd>/<kbd>Ctrl</kbd> <kbd>Shift</kbd>=hız
+      </div>
+    </div>
+
+    <div id="breadcrumb" class="panel empty"></div>
+    <div id="info" class="panel"></div>
+
+    <div id="legend" class="panel">
+      <h4>Renk Modu</h4>
+      <div class="mode-btns" id="mode-btns">
+        <button data-mode="complexity" class="active">Karmaşıklık</button>
+        <button data-mode="package">Paket</button>
+        <button data-mode="size">Boyut (LOC)</button>
+        <button data-mode="coupling">Eşleşim</button>
+        <button data-mode="temporal">Zaman (Git)</button>
+
+      </div>
+      <div class="gradient" id="mode-gradient"></div>
+      <div class="scale" id="mode-scale"><span></span><span></span></div>
+      <div class="mini" id="mode-hint"></div>
+
+      <h4>Mahalleler</h4>
+      <div class="pkgs" id="pkg-list"></div>
+
+      <h4>Şehir Planlama</h4>
+      <div class="row"><span class="k">Düzen:</span> Takımadalar</div>
+      <div class="row"><span class="k">Zemin:</span> Dijital Deniz</div>
+
+      <h4>Atmosfer</h4>
+      <div class="row"><div class="sw" style="background:#888888"></div>Duman (Karmaşıklık)</div>
+      <div class="row"><div class="sw" style="background:#88ccff"></div>Yıldırım (Git Churn)</div>
+      <div class="row"><div class="sw" style="background:#4488ff"></div>Köprüler ( Coupling)</div>
+
+      <h4>Etiketler</h4>
+      <div class="row"><span style="background:#991b1b;color:#fff;padding:1px 6px;border-radius:3px;font-size:10px">god-class</span> LOC &gt; 300</div>
+      <div class="row"><span style="background:#c2410c;color:#fff;padding:1px 6px;border-radius:3px;font-size:10px">hotspot</span> cyc/LOC &gt; 0.3</div>
+      <div class="row">🫀 nabız: aktif risk</div>
+
+      <h4>Geometri</h4>
+      <div class="row">Yükseklik ∝ log(LOC)</div>
+      <div class="row">Genişlik ∝ Karmaşıklık</div>
+
+    </div>
+
+    <div id="code-modal">
+      <div class="box">
+        <header>
+          <h3 id="code-title"></h3>
+          <small id="code-sub"></small>
+          <button class="close" id="code-close">×</button>
+        </header>
+        <pre id="code-body"></pre>
+      </div>
+    </div>
+    <script type="module" src="/src/viewer/main.ts"></script>
+  </body>
+</html>
