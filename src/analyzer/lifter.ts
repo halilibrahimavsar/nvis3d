@@ -2,7 +2,7 @@ import type { CityGraph, CityNode, CityEdge, Metrics, SpatialData } from "../mod
 import type { SourceFile } from "./adapter.ts";
 import { dartAdapter, _internal } from "./dart-adapter.ts";
 import { stableHash as hash } from "../hash.ts";
-import { getGitMetrics } from "./git.ts";
+// Git metrikleri tarayıcıda mevcut değil; varsayılan sıfır değerler kullanılır.
 
 
 const { countCyclomatic } = _internal;
@@ -75,7 +75,7 @@ export async function buildGraph(sourceRoot: string, files: SourceFile[]): Promi
   const edges: CityEdge[] = [];
   const sources: Record<string, string> = {};
   
-  const gitMetrics = await getGitMetrics(sourceRoot);
+  const gitMetrics: Record<string, { churn: number; lastModified: number }> = {};
 
 
   const rootId = hash("root:" + sourceRoot);

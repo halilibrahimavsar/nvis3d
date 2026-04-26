@@ -3,8 +3,6 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import type { CityGraph, CityNode } from "../model.ts";
 import { layout, type Placement } from "./layout.ts";
-import { pickAndScan } from "../analyzer/browser-scanner.ts";
-import { buildGraph } from "../analyzer/lifter.ts";
 import { FlyController, flyTo } from "./fly.ts";
 import {
   buildPalette, colorFor, packageBaseColor,
@@ -16,6 +14,11 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { Atmosphere } from "./atmosphere.ts";
+import { highlightDart } from "./highlight.ts";
+import { TreePanel } from "./treePanel.ts";
+import { installShortcuts } from "./shortcuts.ts";
+// @ts-ignore — Vite worker import
+import AnalyzerWorker from "../analyzer/worker.ts?worker";
 
 
 
@@ -26,7 +29,7 @@ const worldOffset = new THREE.Vector2(0, 0);
 
 const app = document.getElementById("app")!;
 const info = document.getElementById("info")!;
-const pickBtn = document.getElementById("pick-btn") as HTMLLabelElement;
+const pickBtn = document.getElementById("pick-btn") as HTMLButtonElement;
 const dirPicker = document.getElementById("dir-picker") as HTMLInputElement;
 const flyBtn = document.getElementById("fly-btn") as HTMLButtonElement;
 
@@ -43,6 +46,25 @@ const modeScale = document.getElementById("mode-scale")!;
 const modeHint = document.getElementById("mode-hint")!;
 const pkgList = document.getElementById("pkg-list")!;
 const tourBtn = document.getElementById("tour-btn") as HTMLButtonElement;
+const progressBar = document.getElementById("progress-bar")!;
+const progressFill = progressBar.querySelector(".fill") as HTMLElement;
+const codeFindEl = document.getElementById("code-find") as HTMLInputElement;
+const codeFindInfo = document.getElementById("code-find-info")!;
+const codeFindPrev = document.getElementById("code-find-prev") as HTMLButtonElement;
+const codeFindNext = document.getElementById("code-find-next") as HTMLButtonElement;
+const codeCopy = document.getElementById("code-copy") as HTMLButtonElement;
+const sidebarEl = document.getElementById("sidebar")!;
+const loadingOverlay = document.getElementById("loading-overlay")!;
+const loPhase = document.getElementById("lo-phase-text")!;
+const loFill = document.getElementById("lo-fill") as HTMLElement;
+const loMeta = document.getElementById("lo-meta")!;
+function showLoading(phase: string, pct: number, meta = "") {
+  loadingOverlay.classList.add("visible");
+  loPhase.textContent = phase;
+  loFill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  loMeta.textContent = meta;
+}
+function hideLoading() { loadingOverlay.classList.remove("visible"); }
 document.getElementById("code-close")!.addEventListener("click", () => codeModal.classList.remove("visible"));
 
 let tourMode = false;
@@ -90,8 +112,11 @@ app.appendChild(labelRenderer.domElement);
 const composer = new EffectComposer(renderer);
 composer.setSize(window.innerWidth, window.innerHeight); 
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.45);
+// Bloom'u nazik tut — yüksek değerler "yapay güneş" hâlesi yaratıyor.
+// strength=0.35, radius=0.6, threshold=0.85 → sadece gerçekten parlak vurgular bloom alır.
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.35, 0.6, 0.85);
 composer.addPass(bloomPass);
+(window as any).bloomPass = bloomPass; // Konsoldan ayar yapılabilir
 composer.addPass(new OutputPass());
 
 
@@ -111,11 +136,11 @@ const fly = new FlyController(camera, controls.target);
 
 
 // Aydınlatma — hafif mavi gökyüzü + sıcak anahtar ışık + karşı dolgu
-scene.add(new THREE.HemisphereLight(0xa8c8ff, 0x0a0d14, 0.8));
-const key = new THREE.DirectionalLight(0xfff2d6, 1.4);
+scene.add(new THREE.HemisphereLight(0xa8c8ff, 0x0a0d14, 0.7));
+const key = new THREE.DirectionalLight(0xfff2d6, 0.85);
 key.position.set(120, 200, 90);
 scene.add(key);
-const fill = new THREE.DirectionalLight(0x4a7fb8, 0.6);
+const fill = new THREE.DirectionalLight(0x4a7fb8, 0.45);
 fill.position.set(-80, 60, -120);
 scene.add(fill);
 
@@ -175,21 +200,6 @@ const _tempColor = new THREE.Color();
 let placements: Placement[] = [];
 const atmosphere = new Atmosphere(scene);
 
-
-
-// --- yükleme ---
-async function loadFromFile() {
-  try {
-    const res = await fetch("/graph.json");
-    if (res.ok) {
-      graph = await res.json();
-      build();
-      setStatus(`yüklendi · ${Object.keys(graph!.nodes).length} düğüm · ${graph!.edges.length} kenar`);
-      return true;
-    }
-  } catch {}
-  return false;
-}
 
 
 function setStatus(s: string) { statusEl.textContent = s; }
@@ -558,15 +568,25 @@ function ancestorsOf(id: string): string[] {
 function setMeshDimmed(entry: MeshEntry, dim: boolean) {
   if (entry.dimmed === dim) return;
   entry.dimmed = dim;
-  
+
   if (entry.mesh) {
     const mat = entry.mesh.material as THREE.MeshStandardMaterial;
     mat.transparent = dim;
     mat.opacity = dim ? 0.07 : 1.0;
     mat.depthWrite = !dim;
   }
-  // TODO: InstancedMesh dimming requires custom shader or alpha attribute
-  
+
+  // Instanced bina için: rengi karartarak dim efekti
+  const instIdx = idToBldgInstance.get(entry.placement.id);
+  if (instIdx !== undefined && bldgInstances) {
+    const base = bldgColors[instIdx];
+    if (base) {
+      const c = dim ? base.clone().multiplyScalar(0.12) : base;
+      bldgInstances.setColorAt(instIdx, c);
+      if (bldgInstances.instanceColor) bldgInstances.instanceColor.needsUpdate = true;
+    }
+  }
+
   if (entry.outline) {
     (entry.outline.material as THREE.LineBasicMaterial).opacity = dim ? 0.04 : (entry.placement.kind === "package" ? 0.7 : 0.35);
   }
@@ -641,7 +661,7 @@ function ensureSourcePanel(entry: MeshEntry) {
   div.className = "code-float";
   let html = `<div class="header">${escapeHtml(p.node.name)}  ·  ${escapeHtml(p.node.path)}:${from}</div>`;
   for (let i = from; i <= to; i++) {
-    html += `<div class="l"><span class="ln">${i}</span><span class="ct">${escapeHtml(lines[i - 1] ?? "")}</span></div>`;
+    html += `<div class="l"><span class="ln">${i}</span><span class="ct">${highlightDart(escapeHtml(lines[i - 1] ?? ""))}</span></div>`;
   }
   div.innerHTML = html;
 
@@ -697,9 +717,31 @@ function updateNearest() {
 
 const _frustum = new THREE.Frustum();
 const _projScreenMatrix = new THREE.Matrix4();
+const MAX_VISIBLE_LABELS = 140;
+let labelCandidates: { entry: MeshEntry; dist: number; detailed: boolean }[] = [];
+
+function applyLabelDeclutter() {
+  if (labelCandidates.length === 0) return;
+  // Sınıflara önceliği ver (LOC * 1000 / dist^2). Sınıflar metodlardan önce gelsin.
+  labelCandidates.sort((a, b) => {
+    const ka = a.entry.placement.kind === "class" ? 2 : 1;
+    const kb = b.entry.placement.kind === "class" ? 2 : 1;
+    if (ka !== kb) return kb - ka;
+    const sa = (a.entry.placement.node.metrics.loc + 1) / (a.dist * a.dist + 1);
+    const sb = (b.entry.placement.node.metrics.loc + 1) / (b.dist * b.dist + 1);
+    return sb - sa;
+  });
+  const limit = Math.min(MAX_VISIBLE_LABELS, labelCandidates.length);
+  for (let i = 0; i < limit; i++) {
+    const c = labelCandidates[i];
+    if (c.entry.labelObj) c.entry.labelObj.visible = true;
+  }
+  labelCandidates.length = 0;
+}
 
 // --- LOD + frustum culling ---
 function updateLOD() {
+  labelCandidates.length = 0;
   const camPos = camera.position;
   _projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   _frustum.setFromProjectionMatrix(_projScreenMatrix);
@@ -753,10 +795,18 @@ function updateLOD() {
       else if (placement.kind === "method") { nameMax = 100; detailMax = 40; }
       const showLabel = visible && dist < nameMax && !entry.dimmed;
       const showDetailed = visible && dist < detailMax && !entry.dimmed;
-      
-      labelObj.visible = showLabel && !entry.sourceObj;
-      if (showDetailed) labelEl.classList.add("detailed");
-      else labelEl.classList.remove("detailed");
+
+      // Etiket-aday listesine ekle (declutter ileride uygulayacak)
+      if (showLabel && !entry.sourceObj) {
+        labelCandidates.push({ entry, dist, detailed: showDetailed });
+        // Görünürlüğü declutter sonrası ayarlanacak; varsayılan olarak gizle
+        labelObj.visible = false;
+        if (showDetailed) labelEl.classList.add("detailed");
+        else labelEl.classList.remove("detailed");
+      } else {
+        labelObj.visible = false;
+        labelEl.classList.remove("detailed");
+      }
     }
 
     if (pkgLabelObj) {
@@ -767,6 +817,7 @@ function updateLOD() {
   }
 
   if (bldgUpdated && bldgInstances) bldgInstances.instanceMatrix.needsUpdate = true;
+  applyLabelDeclutter();
 }
 
 // --- nabız animasyonu ---
@@ -885,6 +936,7 @@ renderer.domElement.addEventListener("click", ev => {
   if (node) {
     showInfo(node);
     enterFocus(id);
+    treePanel.selectExternal(id);
   }
 });
 renderer.domElement.addEventListener("dblclick", ev => {
@@ -930,10 +982,15 @@ function showInfo(n: CityNode) {
     <button id="focus-btn" class="ghost">🎯 Odakla</button>
   `;
   info.classList.add("visible");
+  info.classList.remove("empty");
   document.getElementById("focus-btn")?.addEventListener("click", () => focusOn(n.id));
   if (hasCode) document.getElementById("view-src")?.addEventListener("click", () => showSource(n));
+  // Info sekmesini aktifleştir + rail butonunda rozet göster
+  activateSection("info");
+  document.querySelector('#rail .rail-btn[data-sec="info"]')?.classList.add("has-badge");
 }
 
+let currentSource: { lines: string[]; from: number; rawText: string } | null = null;
 function showSource(n: CityNode) {
   if (!graph || !n.span) return;
   const src = graph.sources[n.path];
@@ -944,17 +1001,111 @@ function showSource(n: CityNode) {
   codeTitle.textContent = n.name;
   codeSub.textContent = `${n.path}  ·  satır ${n.span.startLine}–${n.span.endLine}`;
   codeBody.innerHTML = "";
+  const slice: string[] = [];
   for (let i = from; i <= to; i++) {
+    const raw = lines[i - 1] ?? "";
+    slice.push(raw);
     const inside = i >= n.span.startLine && i <= n.span.endLine;
     const div = document.createElement("div");
     div.className = "line" + (inside ? " hl" : "");
-    div.innerHTML = `<span class="ln">${i}</span><span class="ct">${escapeHtml(lines[i - 1] ?? "")}</span>`;
+    div.innerHTML = `<span class="ln">${i}</span><span class="ct">${highlightDart(escapeHtml(raw))}</span>`;
     codeBody.appendChild(div);
   }
+  currentSource = { lines: slice, from, rawText: slice.join("\n") };
+  codeFindEl.value = "";
+  codeFindInfo.textContent = "";
   codeModal.classList.add("visible");
   const targetLine = codeBody.children[n.span.startLine - from] as HTMLElement | undefined;
   if (targetLine) targetLine.scrollIntoView({ block: "center" });
 }
+
+// Dosyada bul (Ctrl+F)
+let findMatches: HTMLElement[] = [];
+let findIdx = -1;
+function clearFindHighlights() {
+  for (const div of Array.from(codeBody.children) as HTMLElement[]) {
+    const ct = div.querySelector(".ct");
+    if (!ct) continue;
+    // Yeniden renklendir (mark'ları sil)
+    const lineNo = parseInt(div.querySelector(".ln")?.textContent || "0", 10);
+    if (currentSource && lineNo >= currentSource.from) {
+      const raw = currentSource.lines[lineNo - currentSource.from] ?? "";
+      ct.innerHTML = highlightDart(escapeHtml(raw));
+    }
+  }
+  findMatches = [];
+  findIdx = -1;
+}
+function runFind(q: string) {
+  clearFindHighlights();
+  if (!q || !currentSource) { codeFindInfo.textContent = ""; return; }
+  const ql = q.toLowerCase();
+  for (const div of Array.from(codeBody.children) as HTMLElement[]) {
+    const ct = div.querySelector(".ct") as HTMLElement | null;
+    if (!ct) continue;
+    const text = ct.textContent || "";
+    const lower = text.toLowerCase();
+    let i = 0, idx: number;
+    if ((idx = lower.indexOf(ql, i)) < 0) continue;
+    // Düz metni mark ile yeniden inşa et (sözdizim kaybı kabul, eşleşme önemli)
+    let html = "";
+    let cursor = 0;
+    while ((idx = lower.indexOf(ql, cursor)) >= 0) {
+      html += highlightDart(escapeHtml(text.slice(cursor, idx)));
+      html += `<mark>${escapeHtml(text.slice(idx, idx + q.length))}</mark>`;
+      cursor = idx + q.length;
+    }
+    html += highlightDart(escapeHtml(text.slice(cursor)));
+    ct.innerHTML = html;
+    ct.querySelectorAll("mark").forEach(m => findMatches.push(m as HTMLElement));
+  }
+  if (findMatches.length > 0) { findIdx = 0; focusFind(); }
+  codeFindInfo.textContent = findMatches.length ? `${findIdx + 1}/${findMatches.length}` : "yok";
+}
+function focusFind() {
+  findMatches.forEach(m => m.style.outline = "");
+  const m = findMatches[findIdx];
+  if (m) {
+    m.style.outline = "2px solid #ff7a30";
+    m.scrollIntoView({ block: "center" });
+    codeFindInfo.textContent = `${findIdx + 1}/${findMatches.length}`;
+  }
+}
+codeFindEl.addEventListener("input", () => runFind(codeFindEl.value));
+codeFindEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (findMatches.length === 0) return;
+    findIdx = (findIdx + (e.shiftKey ? -1 : 1) + findMatches.length) % findMatches.length;
+    focusFind();
+  }
+});
+codeFindNext.addEventListener("click", () => {
+  if (findMatches.length === 0) return;
+  findIdx = (findIdx + 1) % findMatches.length; focusFind();
+});
+codeFindPrev.addEventListener("click", () => {
+  if (findMatches.length === 0) return;
+  findIdx = (findIdx - 1 + findMatches.length) % findMatches.length; focusFind();
+});
+codeCopy.addEventListener("click", async () => {
+  if (!currentSource) return;
+  try {
+    await navigator.clipboard.writeText(currentSource.rawText);
+    const old = codeCopy.textContent;
+    codeCopy.textContent = "✓ Kopyalandı";
+    setTimeout(() => { codeCopy.textContent = old; }, 1200);
+  } catch {
+    codeCopy.textContent = "✗ kopyalanamadı";
+  }
+});
+window.addEventListener("keydown", (e) => {
+  if (codeModal.classList.contains("visible") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    codeFindEl.focus();
+    codeFindEl.select();
+  }
+});
 
 // --- arama ---
 let searchMatches: MeshEntry[] = [];
@@ -966,9 +1117,16 @@ searchEl.addEventListener("input", () => {
     (e.placement.kind === "class" || e.placement.kind === "method") &&
     e.placement.node.name.toLowerCase().includes(q)
   );
+  const gold = new THREE.Color(0xffcf6b);
   for (const e of searchMatches) {
-    (e.mesh.material as THREE.MeshStandardMaterial).color.setHex(0xffcf6b);
+    const inst = idToBldgInstance.get(e.placement.id);
+    if (inst !== undefined && bldgInstances) {
+      bldgInstances.setColorAt(inst, gold);
+    } else if (e.mesh) {
+      (e.mesh.material as THREE.MeshStandardMaterial).color.setHex(0xffcf6b);
+    }
   }
+  if (bldgInstances && bldgInstances.instanceColor) bldgInstances.instanceColor.needsUpdate = true;
   setStatus(`${searchMatches.length} eşleşme`);
 });
 searchEl.addEventListener("keydown", (e) => {
@@ -1032,39 +1190,117 @@ window.addEventListener("click", (e) => {
 
 
 
+// Bazı tarayıcılarda label→input zinciri kopabilir; açıkça tetikle.
+pickBtn.addEventListener("click", (e) => {
+  e.preventDefault();
+  console.log("[picker] pick button clicked");
+  dirPicker.click();
+});
+
+let activeWorker: Worker | null = null;
 dirPicker.addEventListener("change", async () => {
+  console.log("[picker] change event:", dirPicker.files?.length, "files");
   const inputFiles = Array.from(dirPicker.files || []);
-  if (inputFiles.length === 0) return;
+  if (inputFiles.length === 0) {
+    setStatus("hata: dosya seçilmedi (tarayıcınızda dizin seçimi desteklenmiyor olabilir)");
+    return;
+  }
 
   try {
     pickBtn.style.pointerEvents = "none";
     pickBtn.style.opacity = "0.5";
-    setStatus(`${inputFiles.length} dosya bulundu, analiz ediliyor…`);
-    
+
     const firstPath = (inputFiles[0] as any).webkitRelativePath || "";
     const rootName = firstPath.split("/")[0] || "seçilen-klasör";
-    
-    const files = inputFiles
-      .filter(f => f.name.endsWith(".dart"))
-      .map(f => ({
-        relPath: (f as any).webkitRelativePath.replace(/^[^/]+\//, ""),
-        lang: "dart",
-        readText: () => f.text()
-      }));
 
-    console.log("[picker] Files to analyze:", files.length);
-    graph = await buildGraph(rootName, files);
-    clearScene();
-    build();
-    setStatus(`✓ ${Object.keys(graph.nodes).length} düğüm · ${graph.edges.length} kenar`);
+    const dartFiles = inputFiles.filter(f => f.name.endsWith(".dart"));
+    if (dartFiles.length === 0) {
+      setStatus("hata: seçilen klasörde .dart dosyası bulunamadı");
+      pickBtn.style.pointerEvents = "auto";
+      pickBtn.style.opacity = "1";
+      dirPicker.value = "";
+      return;
+    }
+
+    showLoading("dosyalar okunuyor…", 0, `0 / ${dartFiles.length}`);
+    setStatus(`${dartFiles.length} Dart dosyası okunuyor…`);
+    progressBar.classList.add("visible");
+    progressFill.style.width = "0%";
+
+    // Dosyaları gruplar halinde oku (bellek ve UI tepki süresi için)
+    const total = dartFiles.length;
+    const texts = new Array<string>(total);
+    const BATCH = 64;
+    for (let i = 0; i < total; i += BATCH) {
+      const slice = dartFiles.slice(i, i + BATCH);
+      const out = await Promise.all(slice.map(f => f.text()));
+      for (let j = 0; j < out.length; j++) texts[i + j] = out[j];
+      const done = Math.min(total, i + BATCH);
+      const pct = Math.round((done / total) * 40); // okuma %0–40
+      showLoading("dosyalar okunuyor…", pct, `${done} / ${total}`);
+      progressFill.style.width = pct + "%";
+      setStatus(`okunuyor… ${done}/${total}`);
+      // Bir sonraki frame'e izin ver
+      await new Promise(r => setTimeout(r, 0));
+    }
+
+    const payload = dartFiles.map((f, i) => ({
+      relPath: (f as any).webkitRelativePath.replace(/^[^/]+\//, ""),
+      lang: "dart",
+      text: texts[i]
+    }));
+
+    showLoading("ayrıştırılıyor…", 42, `0 / ${total}`);
+    setStatus(`${total} dosya ayrıştırılıyor…`);
+
+    if (activeWorker) activeWorker.terminate();
+    activeWorker = new AnalyzerWorker();
+    const w = activeWorker!;
+    await new Promise<void>((resolve, reject) => {
+      w.onmessage = (ev: MessageEvent) => {
+        const msg = ev.data;
+        if (msg.kind === "progress") {
+          // Ayrıştırma %40–90
+          const innerPct = msg.parsed / Math.max(1, msg.total);
+          const pct = 40 + Math.round(innerPct * 50);
+          showLoading("ayrıştırılıyor…", pct, `${msg.parsed} / ${msg.total}`);
+          progressFill.style.width = pct + "%";
+          setStatus(`ayrıştırılıyor… ${msg.parsed}/${msg.total}`);
+        } else if (msg.kind === "done") {
+          graph = msg.graph;
+          showLoading("3B sahne kuruluyor…", 92, "yerleşim hesaplanıyor");
+          // Sonraki frame'de yoğun build işini yap
+          requestAnimationFrame(() => {
+            try {
+              clearScene();
+              build();
+              treePanel.setGraph(graph);
+              showLoading("hazır", 100, `${Object.keys(graph!.nodes).length} düğüm · ${graph!.edges.length} kenar`);
+              progressFill.style.width = "100%";
+              setStatus(`✓ ${Object.keys(graph!.nodes).length} düğüm · ${graph!.edges.length} kenar`);
+              setTimeout(() => { progressBar.classList.remove("visible"); hideLoading(); }, 350);
+              resolve();
+            } catch (err: any) { reject(err); }
+          });
+        } else if (msg.kind === "error") {
+          hideLoading();
+          progressBar.classList.remove("visible");
+          reject(new Error(msg.message));
+        }
+      };
+      w.onerror = (e) => { hideLoading(); progressBar.classList.remove("visible"); reject(new Error(e.message || "worker error")); };
+      w.postMessage({ rootName, files: payload });
+    });
   } catch (e: any) {
+    hideLoading();
     setStatus(`hata: ${e?.message ?? e}`);
   } finally {
     pickBtn.style.pointerEvents = "auto";
     pickBtn.style.opacity = "1";
-    dirPicker.value = ""; // Reset for next selection
+    dirPicker.value = "";
   }
 });
+
 
 
 window.addEventListener("keydown", e => {
@@ -1166,10 +1402,81 @@ function animate() {
 }
 
 
+// --- Birleşik sol rail kontrolcüsü ---
+const railContainer = document.getElementById("rail-container")!;
+const railBtns = railContainer.querySelectorAll<HTMLButtonElement>("#rail .rail-btn[data-sec]");
+const railSections = railContainer.querySelectorAll<HTMLElement>(".rail-section");
+const railCollapseBtn = document.getElementById("rail-collapse")!;
+const railHelpBtn = document.getElementById("rail-help")!;
+
+function activateSection(name: string) {
+  let opened = false;
+  railSections.forEach(s => {
+    const match = s.dataset.sec === name;
+    s.classList.toggle("active", match);
+    if (match) opened = true;
+  });
+  railBtns.forEach(b => b.classList.toggle("active", b.dataset.sec === name));
+  if (opened) railContainer.classList.remove("collapsed");
+}
+function toggleSection(name: string) {
+  const btn = Array.from(railBtns).find(b => b.dataset.sec === name);
+  if (!btn) return;
+  if (btn.classList.contains("active") && !railContainer.classList.contains("collapsed")) {
+    railContainer.classList.add("collapsed");
+    btn.classList.remove("active");
+    railSections.forEach(s => s.classList.remove("active"));
+  } else {
+    activateSection(name);
+  }
+}
+railBtns.forEach(b => {
+  b.addEventListener("click", () => toggleSection(b.dataset.sec!));
+});
+railCollapseBtn.addEventListener("click", () => {
+  railContainer.classList.toggle("collapsed");
+});
+railHelpBtn.addEventListener("click", () => {
+  // Yardım overlayını aç (shortcuts modülünden ?-tuşu davranışı)
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }));
+});
+window.addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if (e.key === "1") toggleSection("hud");
+  else if (e.key === "2") toggleSection("sidebar");
+  else if (e.key === "3") toggleSection("info");
+  else if (e.key === "4") toggleSection("legend");
+});
+
+// Yan menü (proje ağacı)
+const treePanel = new TreePanel(sidebarEl, {
+  onSelect: (id) => {
+    const n = graph?.nodes[id];
+    if (!n) return;
+    showInfo(n);
+    enterFocus(id);
+    focusOn(id);
+    treePanel.selectExternal(id);
+  },
+  onFocus: (id) => focusOn(id),
+});
+
+// Klavye kısayolları yardımı
+installShortcuts({
+  searchEl,
+  codeModal,
+  isCodeOpen: () => codeModal.classList.contains("visible"),
+});
+
+// 'S' ile rail'i daralt/genişlet
+window.addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLInputElement) return;
+  if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) {
+    railContainer.classList.toggle("collapsed");
+  }
+});
+
 console.log("[viewer] Initializing animate loop...");
 animate();
 
-loadFromFile().then(loaded => {
-  if (!loaded) setStatus("bir Flutter projesi seçin →");
-  else console.log("[viewer] Initial data loaded from graph.json");
-});
+setStatus("bir Flutter projesi seçin →");
