@@ -2271,6 +2271,39 @@ installShortcuts({
   isCodeOpen: () => codeModal.classList.contains("visible"),
 });
 
+// --- Sidebar Resize ---
+const railResize = document.getElementById("rail-resize")!;
+const railPane = document.getElementById("rail-pane")!;
+let isResizing = false;
+
+// Load saved width
+const savedWidth = localStorage.getItem("nvis3d.railWidth");
+if (savedWidth) {
+  railPane.style.width = savedWidth + "px";
+}
+
+railResize.addEventListener("mousedown", () => {
+  isResizing = true;
+  document.body.classList.add("resizing-rail");
+  railResize.classList.add("dragging");
+});
+
+window.addEventListener("mousemove", (e) => {
+  if (!isResizing) return;
+  // Calculate new width: mouseX - rail offset (12px container left + 52px rail width)
+  const newWidth = Math.max(240, Math.min(window.innerWidth - 100, e.clientX - 64));
+  railPane.style.width = newWidth + "px";
+});
+
+window.addEventListener("mouseup", () => {
+  if (!isResizing) return;
+  isResizing = false;
+  document.body.classList.remove("resizing-rail");
+  railResize.classList.remove("dragging");
+  localStorage.setItem("nvis3d.railWidth", parseInt(railPane.style.width).toString());
+  window.dispatchEvent(new Event("resize"));
+});
+
 // 'S' ile rail'i daralt/genişlet
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement) return;
