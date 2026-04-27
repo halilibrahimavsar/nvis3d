@@ -1,6 +1,6 @@
 import type { CityGraph, CityNode } from "../model.ts";
 
-export type ColorMode = "complexity" | "package" | "size" | "coupling" | "temporal";
+export type ColorMode = "complexity" | "package" | "size" | "coupling" | "temporal" | "widget";
 
 
 /** Kategorik palet — 12 dengeli ton, birbirinden kolay ayırt edilebilir. */
@@ -81,12 +81,20 @@ function assignRecursive(graph: CityGraph, nodeId: string, idx: number, ctx: Pal
   for (const cid of n.childrenIds) assignRecursive(graph, cid, idx, ctx);
 }
 
-/** Kategorik kök rengi (okunabilir için hafif koyulaştırılır). */
+/** Kategorik kök rengi — mahalle plakası. Derinlikle hafif koyulaşır ama görünür kalır. */
 export function packageBaseColor(idx: number, depth: number): [number, number, number] {
   const [r, g, b] = CATEGORICAL[idx % CATEGORICAL.length];
-  // Derinlik arttıkça hafifçe koyulaşır (plaka zemini)
-  const k = Math.pow(0.78, depth);
-  return [r * k * 0.65, g * k * 0.65, b * k * 0.65];
+  // Daha parlak temel: 0.65 → 1.05, derinlik düşüşü daha yumuşak (0.78 → 0.86)
+  const k = Math.pow(0.86, depth) * 1.05;
+  return [r * k, g * k, b * k];
+}
+
+/** Modül rengi — parent paket rengiyle uyumlu, biraz daha açık ton (sokak görünür kalsın). */
+export function moduleColor(idx: number, depth: number): [number, number, number] {
+  const [r, g, b] = CATEGORICAL[idx % CATEGORICAL.length];
+  const k = Math.pow(0.86, depth) * 0.6;
+  // Modül plakası paketin daha sıcak, daha açık varyantı
+  return [Math.min(1, r * k + 0.06), Math.min(1, g * k + 0.07), Math.min(1, b * k + 0.09)];
 }
 
 export function colorFor(n: CityNode, mode: ColorMode, ctx: PaletteContext): [number, number, number] {
@@ -130,6 +138,26 @@ export function colorFor(n: CityNode, mode: ColorMode, ctx: PaletteContext): [nu
         [0.75, 0.45, 0.85],
         [0.95, 0.85, 0.30]
       ]);
+    }
+    case "widget": {
+      // Widget türüne göre belirgin renkler. Widget olmayan: nötr gri
+      const tag = n.tags.find(t => t.startsWith("widget:"));
+      if (!tag) return [0.22, 0.25, 0.30];
+      const sub = tag.slice(7);
+      const widgetColors: Record<string, [number, number, number]> = {
+        "stateless":             [0.95, 0.30, 0.55],
+        "stateful":              [0.55, 0.30, 0.95],
+        "state":                 [0.40, 0.20, 0.75],
+        "consumer":              [0.20, 0.85, 0.65],
+        "consumer-stateful":     [0.10, 0.65, 0.85],
+        "hook":                  [0.95, 0.65, 0.20],
+        "hook-consumer":         [0.95, 0.45, 0.10],
+        "inherited":             [0.85, 0.85, 0.30],
+        "render-object":         [0.60, 0.40, 0.20],
+        "preferred-size":        [0.45, 0.55, 0.65],
+        "hook-consumer-stateful":[0.95, 0.20, 0.30],
+      };
+      return widgetColors[sub] ?? [0.95, 0.30, 0.55];
     }
     case "temporal": {
       const t = Math.min(1, n.metrics.churn / Math.max(1, ctx.maxChurn));
@@ -198,6 +226,7 @@ export function modeLabels(mode: ColorMode): [string, string] {
     case "coupling": return ["bağımsız", "merkezi"];
     case "temporal": return ["stabil", "akışkan"];
     case "package": return ["", ""];
+    case "widget": return ["", ""];
   }
 
 }

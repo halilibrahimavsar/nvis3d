@@ -202,7 +202,27 @@ export async function buildGraph(sourceRoot: string, files: SourceFile[]): Promi
         nodes[classId].childrenIds.push(methodId);
       }
 
-      if (cls.extendsName) pendingRefs.push({ from: classId, targetName: cls.extendsName, kind: "extends", sameFile: f.relPath });
+      if (cls.extendsName) {
+        pendingRefs.push({ from: classId, targetName: cls.extendsName, kind: "extends", sameFile: f.relPath });
+        // Flutter widget tespiti
+        const base = cls.extendsName.replace(/<.*$/, "").trim();
+        const flutterWidgetBases: Record<string, string> = {
+          StatelessWidget: "stateless",
+          StatefulWidget: "stateful",
+          State: "state",
+          ConsumerWidget: "consumer",
+          ConsumerStatefulWidget: "consumer-stateful",
+          HookWidget: "hook",
+          HookConsumerWidget: "hook-consumer",
+          InheritedWidget: "inherited",
+          RenderObjectWidget: "render-object",
+          PreferredSizeWidget: "preferred-size",
+          StatefulHookConsumerWidget: "hook-consumer-stateful",
+        };
+        if (flutterWidgetBases[base]) {
+          nodes[classId].tags.push("widget", `widget:${flutterWidgetBases[base]}`);
+        }
+      }
       for (const mx of cls.mixinNames) pendingRefs.push({ from: classId, targetName: mx, kind: "mixes", sameFile: f.relPath });
       for (const it of cls.implementsNames) pendingRefs.push({ from: classId, targetName: it, kind: "implements", sameFile: f.relPath });
     }

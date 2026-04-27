@@ -19,48 +19,99 @@ export interface Placement {
   hasRoofCity?: boolean;
 }
 
-const PAD = 1.5;
+const PAD = 2.6;
 const MIN_TILE = 2;
+
+export type LayoutArrangement = "archipelago" | "grid" | "circular" | "single";
+export type SizeMetric = "loc" | "cyclomatic" | "churn" | "fanIn" | "fanOut" | "coupling" | "impact";
+
+export interface LayoutOptions {
+  arrangement: LayoutArrangement;
+  /** method/sınıf yüksekliği için kullanılan metrik */
+  heightMetric: SizeMetric;
+  /** treemap içinde ağırlık olarak kullanılan metrik */
+  widthMetric: SizeMetric;
+  /** Genel ölçek çarpanı */
+  heightScale: number;
+}
+
+export const DEFAULT_LAYOUT: LayoutOptions = {
+  arrangement: "archipelago",
+  heightMetric: "loc",
+  widthMetric: "loc",
+  heightScale: 1.0,
+};
+
+function metricValue(n: CityNode, k: SizeMetric): number {
+  const m = n.metrics;
+  switch (k) {
+    case "loc": return Math.max(1, m.loc);
+    case "cyclomatic": return Math.max(1, m.cyclomatic);
+    case "churn": return Math.max(1, m.churn || 1);
+    case "fanIn": return Math.max(1, m.fanIn);
+    case "fanOut": return Math.max(1, m.fanOut);
+    case "coupling": return Math.max(1, m.fanIn + m.fanOut);
+    case "impact": return Math.max(0.5, m.impact);
+  }
+}
 
 /**
  * Hiyerarşik squarified treemap.
  * Paketler zemin plakaları, modüller onların içinde, sınıflar bina olarak
  * modülün üstüne dikilir; metodlar sınıfın katları olarak yığılır.
  */
-export function layout(graph: CityGraph): Placement[] {
+export function layout(graph: CityGraph, opts: LayoutOptions = DEFAULT_LAYOUT): Placement[] {
   const out: Placement[] = [];
   const root = graph.nodes[graph.rootId];
   const children = root.childrenIds.map(id => graph.nodes[id]).filter(c => c.metrics.loc > 0);
 
-  if (children.length <= 1) {
-    // Tek paket veya boş, eski usul tek dev ada
+  const arrangement = (children.length <= 1) ? "single" : opts.arrangement;
+
+  if (arrangement === "single") {
     const rootSize = Math.max(80, Math.sqrt(root.metrics.loc) * 3.5);
-    layoutPackage(graph, root, -rootSize / 2, -rootSize / 2, rootSize, rootSize, 0, out);
+    layoutPackage(graph, root, -rootSize / 2, -rootSize / 2, rootSize, rootSize, 0, out, opts);
   } else {
-    // Takımadalar (Archipelago)
-    // Her çocuk (üst paket) kendi adasına sahip
-    const islandData = children.map(c => {
-      const size = Math.max(30, Math.sqrt(c.metrics.loc) * 4.2);
-      return { node: c, size };
-    });
-
-    // Adaları dairesel veya spiral yerleştir
+    const islandData = children.map(c => ({
+      node: c,
+      size: Math.max(30, Math.sqrt(metricValue(c, opts.widthMetric)) * 4.2),
+    }));
     const count = islandData.length;
-    const spacing = 120; // Adalar arası boşluk
-    const radius = Math.sqrt(count) * spacing * 0.45;
 
-    for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2;
-      const dist = radius + (Math.random() - 0.5) * 40;
-      const ix = Math.cos(angle) * dist;
-      const iz = Math.sin(angle) * dist;
-      const s = islandData[i].size;
-      
-      layoutPackage(graph, islandData[i].node, ix - s / 2, iz - s / 2, s, s, 0, out);
+    if (arrangement === "archipelago") {
+      const spacing = 120;
+      const radius = Math.sqrt(count) * spacing * 0.45;
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2;
+        const dist = radius + (Math.random() - 0.5) * 40;
+        const ix = Math.cos(angle) * dist, iz = Math.sin(angle) * dist;
+        const s = islandData[i].size;
+        layoutPackage(graph, islandData[i].node, ix - s / 2, iz - s / 2, s, s, 0, out, opts);
+      }
+    } else if (arrangement === "circular") {
+      // Daire çevresi: ada büyüklüğüne göre yarıçap, eşit aralık
+      const totalSize = islandData.reduce((a, b) => a + b.size, 0);
+      const radius = Math.max(120, totalSize * 0.42);
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2;
+        const ix = Math.cos(angle) * radius, iz = Math.sin(angle) * radius;
+        const s = islandData[i].size;
+        layoutPackage(graph, islandData[i].node, ix - s / 2, iz - s / 2, s, s, 0, out, opts);
+      }
+    } else if (arrangement === "grid") {
+      // Sıralanmış grid: paket adına göre stabil
+      const sorted = [...islandData].sort((a, b) => a.node.name.localeCompare(b.node.name));
+      const cols = Math.ceil(Math.sqrt(sorted.length));
+      const cellMax = Math.max(...sorted.map(s => s.size));
+      const cell = cellMax + 30;
+      const totalW = cols * cell;
+      for (let i = 0; i < sorted.length; i++) {
+        const r = Math.floor(i / cols), c = i % cols;
+        const ix = c * cell - totalW / 2 + cell / 2;
+        const iz = r * cell - (Math.ceil(sorted.length / cols) * cell) / 2 + cell / 2;
+        const s = sorted[i].size;
+        layoutPackage(graph, sorted[i].node, ix - s / 2, iz - s / 2, s, s, 0, out, opts);
+      }
     }
-
-    // Kök paketi temsil eden hayali bir "merkez plaka" (synthetic root) yok, 
-    // ama isterseniz bir "deniz" seviyesi eklenebilir.
   }
   
   // Update world bounds
@@ -83,7 +134,7 @@ export function layout(graph: CityGraph): Placement[] {
 function layoutPackage(
   g: CityGraph, node: CityNode,
   x: number, z: number, w: number, d: number, depth: number,
-  out: Placement[]
+  out: Placement[], opts: LayoutOptions = DEFAULT_LAYOUT
 ) {
   node.spatial = {
     center: [x + w / 2, depth * 0.05 + 0.2, z + d / 2],
@@ -101,14 +152,14 @@ function layoutPackage(
   if (children.length === 0) return;
 
   const ix = x + PAD, iz = z + PAD, iw = Math.max(0.1, w - 2 * PAD), id_ = Math.max(0.1, d - 2 * PAD);
-  const rects = squarify(children.map(c => ({ id: c.id, weight: Math.max(1, c.metrics.loc) })), ix, iz, iw, id_);
+  const rects = squarify(children.map(c => ({ id: c.id, weight: metricValue(c, opts.widthMetric) })), ix, iz, iw, id_);
 
   for (const r of rects) {
     const child = g.nodes[r.id];
     if (child.kind === "package") {
-      layoutPackage(g, child, r.x, r.z, r.w, r.d, depth + 1, out);
+      layoutPackage(g, child, r.x, r.z, r.w, r.d, depth + 1, out, opts);
     } else if (child.kind === "module") {
-      layoutModule(g, child, r.x, r.z, r.w, r.d, depth + 1, out);
+      layoutModule(g, child, r.x, r.z, r.w, r.d, depth + 1, out, opts);
     }
   }
 }
@@ -116,7 +167,7 @@ function layoutPackage(
 function layoutModule(
   g: CityGraph, node: CityNode,
   x: number, z: number, w: number, d: number, depth: number,
-  out: Placement[]
+  out: Placement[], opts: LayoutOptions = DEFAULT_LAYOUT
 ) {
   node.spatial = {
     center: [x + w / 2, depth * 0.05 + 0.125, z + d / 2],
@@ -135,29 +186,31 @@ function layoutModule(
 
   const ix = x + PAD * 0.5, iz = z + PAD * 0.5;
   const iw = Math.max(0.1, w - PAD), id_ = Math.max(0.1, d - PAD);
-  const rects = squarify(classes.map(c => ({ id: c.id, weight: Math.max(1, Math.sqrt(c.metrics.loc) * (1 + c.metrics.fanIn * 0.3)) })), ix, iz, iw, id_);
+  const rects = squarify(classes.map(c => ({ id: c.id, weight: Math.sqrt(metricValue(c, opts.widthMetric)) * (1 + c.metrics.fanIn * 0.3) })), ix, iz, iw, id_);
 
   for (const r of rects) {
     const cls = g.nodes[r.id];
-    layoutClass(g, cls, r.x, r.z, r.w, r.d, depth + 1, out);
+    layoutClass(g, cls, r.x, r.z, r.w, r.d, depth + 1, out, opts);
   }
 }
 
 function layoutClass(
   g: CityGraph, node: CityNode,
   x: number, z: number, w: number, d: number, depth: number,
-  out: Placement[]
+  out: Placement[], opts: LayoutOptions = DEFAULT_LAYOUT
 ) {
   const color: [number, number, number] = [0, 0, 0];
   const methods = node.childrenIds.map(id => g.nodes[id]).filter(m => m.kind === "method");
   const methodsLoc = methods.reduce((a, m) => a + Math.max(1, m.metrics.loc), 0);
   const declLoc = Math.max(1, node.metrics.loc - methodsLoc); // alanlar + constructor + class overhead
   const hasRoofCity = methods.length > 0;
+  const hScale = opts.heightScale ?? 1;
 
   // Class taban "plinth": bina değil, bir plaka. Kısa ama tüm ayak izini kaplar.
+  const classH = metricValue(node, opts.heightMetric);
   const plinthH = hasRoofCity
-    ? Math.max(0.8, Math.log2(1 + declLoc) * 0.9)           // metodlar varsa alçak
-    : Math.max(1.5, Math.log2(1 + node.metrics.loc) * 3);   // yoksa tüm yüksekliği taşır
+    ? Math.max(0.8, Math.log2(1 + declLoc) * 0.9) * hScale
+    : Math.max(1.5, Math.log2(1 + classH) * 3) * hScale;
 
   // Sınıf plakasının ayak izi — tahsis edilen alanı neredeyse tamamen kapla
   const plateW = Math.max(MIN_TILE * 0.6, w * 0.96);
@@ -194,7 +247,7 @@ function layoutClass(
   const iw = Math.max(0.1, plateW - 2 * pad);
   const id_ = Math.max(0.1, plateD - 2 * pad);
   const rects = squarify(
-    methods.map(m => ({ id: m.id, weight: Math.max(1, Math.sqrt(m.metrics.loc) * 4) })),
+    methods.map(m => ({ id: m.id, weight: Math.max(1, Math.sqrt(metricValue(m, opts.widthMetric)) * 4) })),
     ix, iz, iw, id_
   );
 
@@ -203,7 +256,7 @@ function layoutClass(
 
   for (const r of rects) {
     const m = g.nodes[r.id];
-    const mH = Math.max(0.6, Math.log2(1 + m.metrics.loc) * 1.8);
+    const mH = Math.max(0.6, Math.log2(1 + metricValue(m, opts.heightMetric)) * 1.8) * hScale;
     const mPad = Math.min(r.w, r.d) * 0.08;
     const mw = Math.max(0.2, r.w - 2 * mPad);
     const md = Math.max(0.2, r.d - 2 * mPad);

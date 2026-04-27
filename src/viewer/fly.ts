@@ -6,8 +6,12 @@ import * as THREE from "three";
  */
 export class FlyController {
   enabled = false;
-  baseSpeed = 30;              // birim / saniye
-  boostMultiplier = 3;
+  baseSpeed = 60;              // birim / saniye (dünya boyutuna göre `setWorldScale` ile yükselt)
+  boostMultiplier = 4;
+  setWorldScale(diag: number) {
+    // Dünya köşegenine göre uçuş hızı: küçük projede 60, büyükte 200+
+    this.baseSpeed = Math.max(50, Math.min(260, diag * 0.18));
+  }
   private keys = new Set<string>();
   private lastT = performance.now();
   private fwd = new THREE.Vector3();
@@ -21,7 +25,8 @@ export class FlyController {
   ) {
     window.addEventListener("keydown", (e) => {
       if (!this.enabled) return;
-      if (document.activeElement?.tagName === "INPUT") return;
+      const t = document.activeElement?.tagName;
+      if (t === "INPUT" || t === "TEXTAREA") return;
       this.keys.add(e.code);
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.code));

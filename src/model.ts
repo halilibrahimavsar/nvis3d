@@ -66,4 +66,15 @@ export interface CityGraph {
   sources: Record<string, string>;
   /** Optional pre-calculated world bounds */
   worldBounds?: { min: [number, number, number]; max: [number, number, number] };
+  /** pubspec.yaml çıktısı — Flutter projeleri için */
+  pubspec?: PubspecInfo;
+}
+
+export interface PubspecInfo {
+  name?: string;
+  version?: string;
+  description?: string;
+  flutterSdk?: string;
+  dependencies: string[];
+  devDependencies: string[];
 }
